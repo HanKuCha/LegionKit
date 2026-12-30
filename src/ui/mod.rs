@@ -32,16 +32,17 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush,
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-    D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteRenderingParams, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+    DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_CLEARTYPE_GDI_NATURAL,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
-    EndPaint, InvalidateRect, SelectObject, HBITMAP, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
+    BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EndPaint,
+    InvalidateRect, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
+    HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentProcess;
@@ -176,10 +177,10 @@ pub fn run_app(start_minimized: bool) -> Result<(), String> {
         dw_factory
             .CreateCustomRenderingParams(
                 1.8,
-                0.65,
-                0.0,
-                DWRITE_PIXEL_GEOMETRY_FLAT,
-                DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+                0.5,
+                1.0,
+                DWRITE_PIXEL_GEOMETRY_RGB,
+                DWRITE_RENDERING_MODE_CLEARTYPE_GDI_NATURAL,
             )
             .ok()
     };
@@ -416,7 +417,24 @@ impl AppState {
             if dc.is_invalid() {
                 return false;
             }
-            let bmp = CreateCompatibleBitmap(target_hdc, w, h);
+            // Guaranteed 32-bit BGRA DIB section (immune to HDR 10-bit surface ClearType artifacts)
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+            let Ok(bmp) = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+                let _ = DeleteDC(dc);
+                return false;
+            };
             if bmp.is_invalid() {
                 let _ = DeleteDC(dc);
                 return false;
@@ -450,7 +468,7 @@ impl AppState {
         let br = unsafe { rt.CreateSolidColorBrush(&self.theme.text, None).ok()? };
         unsafe {
             rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
             if let Some(tp) = &self.text_params {
                 rt.SetTextRenderingParams(tp);
             }
@@ -521,6 +539,7 @@ impl AppState {
                     brush: &brush,
                     fmt: &self.fmt,
                     theme: self.theme,
+                    dpi_scale: scale,
                     mouse_x: self.mouse_x,
                     mouse_y: self.mouse_y,
                     hits: &mut self.hits,
@@ -868,7 +887,7 @@ impl AppState {
     fn arm_toast_timer(&self) {
         unsafe {
             let _ = KillTimer(self.hwnd, TOAST_CLEAR_TIMER);
-            SetTimer(self.hwnd, TOAST_CLEAR_TIMER, 3700, None);
+            SetTimer(self.hwnd, TOAST_CLEAR_TIMER, 4400, None);
         }
     }
 

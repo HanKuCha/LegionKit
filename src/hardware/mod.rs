@@ -552,7 +552,13 @@ fn set_toast(state: &Arc<Mutex<HardwareSnapshot>>, msg: impl Into<String>) {
 
 fn set_err(state: &Arc<Mutex<HardwareSnapshot>>, msg: impl Into<String>) {
     if let Ok(mut s) = state.lock() {
-        let m = msg.into();
+        let raw = msg.into();
+        let trimmed = raw.trim();
+        let m = if trimmed.is_empty() {
+            "操作失败：系统未返回详细错误信息".to_string()
+        } else {
+            trimmed.to_string()
+        };
         s.last_error = Some(m.clone());
         s.last_toast = Some((format!("⚠ {m}"), Instant::now()));
     }

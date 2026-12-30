@@ -1,15 +1,21 @@
 use std::mem::size_of;
-use std::os::windows::process::CommandExt;
-use std::process::Command;
-use windows::core::GUID;
-use windows::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree};
+use windows::core::{BSTR, GUID, Interface, VARIANT};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree, VARIANT_BOOL};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+};
 use windows::Win32::System::Power::{
     PowerEnumerate, PowerGetActiveScheme, PowerReadFriendlyName, PowerSetActiveScheme,
     ACCESS_SCHEME,
 };
+use windows::Win32::System::TaskScheduler::{
+    IExecAction, ITaskService, TaskScheduler, TASK_ACTION_EXEC, TASK_CREATE_OR_UPDATE,
+    TASK_LOGON_INTERACTIVE_TOKEN, TASK_RUNLEVEL_HIGHEST, TASK_TRIGGER_LOGON,
+};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TASK_NAME: &str = "LegionKit_Autorun";
+const VARIANT_TRUE: VARIANT_BOOL = VARIANT_BOOL(-1);
+const VARIANT_FALSE: VARIANT_BOOL = VARIANT_BOOL(0);
 
 #[derive(Debug, Clone)]
 pub struct WindowsPowerPlan {
@@ -57,12 +63,15 @@ pub fn list_power_plans() -> Vec<WindowsPowerPlan> {
 }
 
 pub fn set_active_power_plan(guid_str: &str) -> Result<(), String> {
-    let guid = parse_guid(guid_str).ok_or_else(|| format!("Invalid power plan GUID: {guid_str}"))?;
+    let guid =
+        parse_guid(guid_str).ok_or_else(|| format!("无效的电源计划 GUID: {guid_str}"))?;
     let res = unsafe { PowerSetActiveScheme(None, Some(&guid)) };
     if res == ERROR_SUCCESS {
         Ok(())
+    } else if res.0 == 5 {
+        Err("切换电源计划失败：权限不足或受系统组策略限制".into())
     } else {
-        Err(format!("PowerSetActiveScheme failed: {:?}", res))
+        Err(format!("切换电源计划失败 (错误码 {})", res.0))
     }
 }
 
@@ -83,14 +92,20 @@ fn read_plan_name(guid: &GUID) -> Option<String> {
     let mut size = 512u32;
     let mut buf = vec![0u8; size as usize];
     let res = unsafe {
-        PowerReadFriendlyName(None, Some(guid), None, None, Some(buf.as_mut_ptr()), &mut size)
+        PowerReadFriendlyName(
+            None,
+            Some(guid),
+            None,
+            None,
+            Some(buf.as_mut_ptr()),
+            &mut size,
+        )
     };
     if res != ERROR_SUCCESS || size < 2 {
         return None;
     }
-    let words = unsafe {
-        std::slice::from_raw_parts(buf.as_ptr() as *const u16, (size as usize) / 2)
-    };
+    let words =
+        unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u16, (size as usize) / 2) };
     let end = words.iter().position(|&c| c == 0).unwrap_or(words.len());
     Some(String::from_utf16_lossy(&words[..end]))
 }
@@ -141,46 +156,127 @@ fn parse_guid(s: &str) -> Option<GUID> {
     })
 }
 
-/// Elevated autorun via Windows Task Scheduler (so UAC never blocks startup at logon!).
+fn connect_task_service() -> Result<ITaskService, String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let svc: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| explain_task_err("创建计划任务服务失败", e))?;
+        let empty = VARIANT::new();
+        svc.Connect(&empty, &empty, &empty, &empty)
+            .map_err(|e| explain_task_err("连接系统计划任务服务失败", e))?;
+        Ok(svc)
+    }
+}
+
+fn explain_task_err(prefix: &str, err: windows::core::Error) -> String {
+    let code = err.code().0 as u32;
+    match code {
+        0x8007_0005 => format!("{prefix}：没有管理员权限，请右键以管理员身份运行"),
+        0x8007_0422 => format!("{prefix}：系统 Task Scheduler 服务未启用"),
+        0x8007_06BA => format!("{prefix}：RPC / 计划任务服务不可用"),
+        _ => format!("{prefix} (0x{code:08X})"),
+    }
+}
+
+/// Elevated autorun via native Windows Task Scheduler COM API (`ITaskService`).
+/// Works reliably even when `schtasks.exe` is restricted or blocked, and runs on battery too.
 pub fn is_autorun_enabled() -> bool {
-    Command::new("schtasks")
-        .args(["/Query", "/TN", TASK_NAME])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    let Ok(svc) = connect_task_service() else {
+        return false;
+    };
+    unsafe {
+        let Ok(root) = svc.GetFolder(&BSTR::from("\\")) else {
+            return false;
+        };
+        root.GetTask(&BSTR::from(TASK_NAME)).is_ok()
+    }
 }
 
 pub fn set_autorun_enabled(enable: bool) -> Result<(), String> {
-    if enable {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let tr = format!("\"{}\" --minimized", exe.display());
-        let out = Command::new("schtasks")
-            .args([
-                "/Create",
-                "/F",
-                "/TN",
-                TASK_NAME,
-                "/SC",
-                "ONLOGON",
-                "/RL",
-                "HIGHEST",
-                "/TR",
-                &tr,
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| e.to_string())?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(String::from_utf8_lossy(&out.stderr).to_string())
+    let svc = connect_task_service()?;
+    unsafe {
+        let root = svc
+            .GetFolder(&BSTR::from("\\"))
+            .map_err(|e| explain_task_err("读取计划任务目录失败", e))?;
+
+        if !enable {
+            match root.DeleteTask(&BSTR::from(TASK_NAME), 0) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    let code = e.code().0 as u32;
+                    // 0x80070002 = ERROR_FILE_NOT_FOUND (already deleted)
+                    if code == 0x8007_0002 {
+                        return Ok(());
+                    }
+                    return Err(explain_task_err("删除开机自启任务失败", e));
+                }
+            }
         }
-    } else {
-        let _ = Command::new("schtasks")
-            .args(["/Delete", "/F", "/TN", TASK_NAME])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
+
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("无法获取程序路径: {e}"))?;
+        let exe_str = exe.to_string_lossy().to_string();
+        let dir_str = exe
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        let def = svc
+            .NewTask(0)
+            .map_err(|e| explain_task_err("初始化计划任务定义失败", e))?;
+
+        let principal = def
+            .Principal()
+            .map_err(|e| explain_task_err("获取任务权限对象失败", e))?;
+        principal
+            .SetRunLevel(TASK_RUNLEVEL_HIGHEST)
+            .map_err(|e| explain_task_err("设置管理员权限失败", e))?;
+
+        let settings = def
+            .Settings()
+            .map_err(|e| explain_task_err("获取任务配置失败", e))?;
+        let _ = settings.SetDisallowStartIfOnBatteries(VARIANT_FALSE);
+        let _ = settings.SetStopIfGoingOnBatteries(VARIANT_FALSE);
+        let _ = settings.SetExecutionTimeLimit(&BSTR::from("PT0S"));
+        let _ = settings.SetEnabled(VARIANT_TRUE);
+
+        let triggers = def
+            .Triggers()
+            .map_err(|e| explain_task_err("获取触发器集合失败", e))?;
+        let trig = triggers
+            .Create(TASK_TRIGGER_LOGON)
+            .map_err(|e| explain_task_err("创建登录触发器失败", e))?;
+        let _ = trig.SetEnabled(VARIANT_TRUE);
+
+        let actions = def
+            .Actions()
+            .map_err(|e| explain_task_err("获取动作集合失败", e))?;
+        let action = actions
+            .Create(TASK_ACTION_EXEC)
+            .map_err(|e| explain_task_err("创建启动动作失败", e))?;
+        let exec: IExecAction = action
+            .cast()
+            .map_err(|e| explain_task_err("转换启动动作接口失败", e))?;
+        exec.SetPath(&BSTR::from(exe_str))
+            .map_err(|e| explain_task_err("写入程序路径失败", e))?;
+        exec.SetArguments(&BSTR::from("--minimized"))
+            .map_err(|e| explain_task_err("写入启动参数失败", e))?;
+        if !dir_str.is_empty() {
+            let _ = exec.SetWorkingDirectory(&BSTR::from(dir_str));
+        }
+
+        let empty = VARIANT::new();
+        root.RegisterTaskDefinition(
+            &BSTR::from(TASK_NAME),
+            &def,
+            TASK_CREATE_OR_UPDATE.0,
+            &empty,
+            &empty,
+            TASK_LOGON_INTERACTIVE_TOKEN,
+            &empty,
+        )
+        .map_err(|e| explain_task_err("注册开机自启失败", e))?;
+
         Ok(())
     }
 }

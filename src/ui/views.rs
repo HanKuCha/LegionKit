@@ -1142,25 +1142,52 @@ fn render_about(
 }
 
 pub fn render_toast_bar(ui: &UiCtx<'_>, win_w: f32, win_h: f32, snap: &HardwareSnapshot) {
-    let Some((msg, when)) = &snap.last_toast else {
+    let Some((raw_msg, when)) = &snap.last_toast else {
         return;
     };
-    if when.elapsed().as_secs_f32() > 3.5 {
+    if when.elapsed().as_secs_f32() > 4.2 {
         return;
     }
-    let bar_w = 340.0f32.min(win_w - SIDEBAR_W - 40.0);
-    let bar_h = 34.0;
-    let bx = SIDEBAR_W + (win_w - SIDEBAR_W - bar_w) * 0.5;
+    // Flatten any line breaks so text never overflows vertically out of the toast box!
+    let clean: String = raw_msg
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let display_msg = if clean.trim().is_empty() {
+        "操作失败：未知错误".to_string()
+    } else {
+        clean
+    };
+
+    let char_count = display_msg.chars().count();
+    let max_w = (win_w - SIDEBAR_W - 48.0).clamp(320.0, 620.0);
+    let ideal_w = (char_count as f32 * 13.5 + 48.0).clamp(260.0, max_w);
+    let bar_h = if (char_count as f32 * 13.5 + 48.0) > max_w {
+        48.0
+    } else {
+        36.0
+    };
+    let bx = SIDEBAR_W + (win_w - SIDEBAR_W - ideal_w) * 0.5;
     let by = win_h - bar_h - 16.0;
-    let r = Rect::new(bx, by, bar_w, bar_h);
-    let is_err = msg.starts_with('⚠');
+    let r = Rect::new(bx, by, ideal_w, bar_h);
+    let is_err = display_msg.starts_with('⚠');
     let accent = if is_err { ui.theme.danger } else { ui.theme.accent };
     ui.fill_rrect(r, 8.0, ui.theme.card);
-    ui.stroke_rrect(r, 8.0, 1.2, rgba(
-        (accent.r * 255.0) as u8,
-        (accent.g * 255.0) as u8,
-        (accent.b * 255.0) as u8,
-        0.7,
-    ));
-    ui.draw_text(msg, r, &ui.fmt.body_center, ui.theme.text);
+    ui.stroke_rrect(
+        r,
+        8.0,
+        1.2,
+        rgba(
+            (accent.r * 255.0) as u8,
+            (accent.g * 255.0) as u8,
+            (accent.b * 255.0) as u8,
+            0.75,
+        ),
+    );
+    ui.draw_text(
+        &display_msg,
+        Rect::new(r.x + 14.0, r.y + 2.0, r.w - 28.0, r.h - 4.0),
+        if bar_h > 40.0 { &ui.fmt.wrap_body } else { &ui.fmt.body_center },
+        if is_err { ui.theme.danger } else { ui.theme.text },
+    );
 }

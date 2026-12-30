@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_GDI_NATURAL,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER,
     DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
     DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
@@ -145,10 +145,10 @@ impl TextFormats {
          -> Result<IDWriteTextFormat, String> {
             let family: Vec<u16> = "Microsoft YaHei UI\0".encode_utf16().collect();
             let locale: Vec<u16> = "zh-CN\0".encode_utf16().collect();
-            let weight = match bold {
-                2 => DWRITE_FONT_WEIGHT_BOLD,
-                1 => DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                _ => DWRITE_FONT_WEIGHT_NORMAL,
+            let weight = if bold >= 1 {
+                DWRITE_FONT_WEIGHT_BOLD
+            } else {
+                DWRITE_FONT_WEIGHT_NORMAL
             };
             unsafe {
                 let fmt = dw
@@ -185,19 +185,21 @@ impl TextFormats {
             }
         };
 
+        // Microsoft YaHei UI only ships Regular(400) & Bold(700):
+        // keep all <=14 DIP UI text at Regular(400) so CJK strokes never smash/clip into thick blobs!
         Ok(Self {
-            h1: mk(21.0, 2, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            h2: mk(15.0, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            h1: mk(21.0, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            h2: mk(15.5, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
             body: mk(13.5, 0, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            body_semi: mk(13.5, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            body_center: mk(13.0, 1, DWRITE_TEXT_ALIGNMENT_CENTER, true, false)?,
-            body_right: mk(13.5, 1, DWRITE_TEXT_ALIGNMENT_TRAILING, true, false)?,
+            body_semi: mk(14.0, 0, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            body_center: mk(13.0, 0, DWRITE_TEXT_ALIGNMENT_CENTER, true, false)?,
+            body_right: mk(13.5, 0, DWRITE_TEXT_ALIGNMENT_TRAILING, true, false)?,
             small: mk(12.0, 0, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
             small_right: mk(12.0, 0, DWRITE_TEXT_ALIGNMENT_TRAILING, true, false)?,
             small_center: mk(11.5, 0, DWRITE_TEXT_ALIGNMENT_CENTER, true, false)?,
-            metric_lg: mk(27.0, 2, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            metric_md: mk(17.5, 2, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            wrap_body: mk(13.0, 0, DWRITE_TEXT_ALIGNMENT_LEADING, false, true)?,
+            metric_lg: mk(27.0, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            metric_md: mk(17.5, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            wrap_body: mk(13.0, 0, DWRITE_TEXT_ALIGNMENT_CENTER, true, true)?,
         })
     }
 }
@@ -207,6 +209,7 @@ pub struct UiCtx<'a> {
     pub brush: &'a ID2D1SolidColorBrush,
     pub fmt: &'a TextFormats,
     pub theme: Theme,
+    pub dpi_scale: f32,
     pub mouse_x: f32,
     pub mouse_y: f32,
     pub hits: &'a mut Vec<HitRegion>,
@@ -326,15 +329,23 @@ impl<'a> UiCtx<'a> {
 
     pub fn draw_text(&self, text: &str, rect: Rect, fmt: &IDWriteTextFormat, color: D2D1_COLOR_F) {
         let wide: Vec<u16> = text.encode_utf16().collect();
+        // Snap layout box to whole physical pixels so GDI_NATURAL hinted baselines never land mid-pixel
+        let s = self.dpi_scale.max(1.0);
+        let snapped = D2D_RECT_F {
+            left: (rect.x * s).round() / s,
+            top: (rect.y * s).round() / s,
+            right: ((rect.x + rect.w) * s).round() / s,
+            bottom: ((rect.y + rect.h) * s).round() / s,
+        };
         unsafe {
             self.brush.SetColor(&color);
             self.rt.DrawText(
                 &wide,
                 fmt,
-                &rect.d2d(),
+                &snapped,
                 self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
-                windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_MEASURING_MODE_GDI_NATURAL,
             );
         }
     }
