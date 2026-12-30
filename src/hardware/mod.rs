@@ -199,7 +199,6 @@ impl Default for HardwareSnapshot {
 
 #[derive(Debug, Clone)]
 pub enum HwCommand {
-    RefreshAll,
     RefreshSensors,
     SetPollingActive(bool),
     SetPollIntervalMs(u64),
@@ -574,21 +573,18 @@ fn handle_command<F>(
         HwCommand::SetPollingActive(active) => {
             *polling_active = active;
             if active {
+                // Auto-sync all hardware toggle states + sensors immediately when window wakes
+                let mut cur = state.lock().map(|g| g.clone()).unwrap_or_default();
+                refresh_states_into(ctx, &mut cur);
+                if let Ok(mut g) = state.lock() {
+                    *g = cur;
+                }
                 poll_sensors(ctx, state, 0);
                 notify_ui(HwEvent::SnapshotUpdated);
             }
         }
         HwCommand::SetPollIntervalMs(ms) => {
             *poll_ms = ms.clamp(500, 5000);
-        }
-        HwCommand::RefreshAll => {
-            let mut cur = state.lock().map(|g| g.clone()).unwrap_or_default();
-            refresh_states_into(ctx, &mut cur);
-            if let Ok(mut g) = state.lock() {
-                *g = cur;
-            }
-            poll_sensors(ctx, state, 0);
-            notify_ui(HwEvent::SnapshotUpdated);
         }
         HwCommand::RefreshSensors => {
             poll_sensors(ctx, state, 0);

@@ -77,7 +77,6 @@ pub enum UiAction {
     SetFanCurvePreset(u8), // 0=quiet, 1=balanced, 2=aggressive
     KillGpuProcesses,
     RestartGpu,
-    RefreshAll,
     SetPowerPlan(String),
     TogglePowerPlanMapping,
     ToggleAutorun,

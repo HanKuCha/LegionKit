@@ -740,9 +740,6 @@ impl AppState {
             UiAction::RestartGpu => {
                 self.hw.send(HwCommand::RestartGpu);
             }
-            UiAction::RefreshAll => {
-                self.hw.send(HwCommand::RefreshAll);
-            }
             UiAction::SetPowerPlan(guid) => {
                 self.hw.send(HwCommand::SetWindowsPowerPlan(guid));
             }

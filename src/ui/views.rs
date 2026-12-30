@@ -153,7 +153,7 @@ fn render_dashboard(
     w: f32,
     snap: &HardwareSnapshot,
 ) -> f32 {
-    // Header + Refresh button
+    // Header
     ui.draw_text("仪表盘", Rect::new(x, y, 200.0, 28.0), &ui.fmt.h1, ui.theme.text);
     let subtitle = if !snap.machine.system_family.is_empty() {
         format!(
@@ -173,15 +173,9 @@ fn render_dashboard(
     };
     ui.draw_text(
         &subtitle,
-        Rect::new(x, y + 28.0, w - 120.0, 18.0),
+        Rect::new(x, y + 28.0, w, 18.0),
         &ui.fmt.small,
         ui.theme.text_sub,
-    );
-    ui.draw_button(
-        Rect::new(x + w - 94.0, y + 4.0, 94.0, 32.0),
-        "刷新状态",
-        ButtonStyle::Secondary,
-        UiAction::RefreshAll,
     );
     y += 58.0;
 
