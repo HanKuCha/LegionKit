@@ -12,20 +12,6 @@ pub enum ThemePreference {
     Light,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum TextRenderMode {
-    #[default]
-    ClearType,
-    Grayscale,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum FontPreference {
-    #[default]
-    SystemDefault,
-    NotoSans,
-}
-
 #[allow(dead_code)]
 impl ThemePreference {
     pub fn label(self) -> &'static str {
@@ -86,10 +72,6 @@ impl Default for AutomationConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub theme: ThemePreference,
-    #[serde(default)]
-    pub text_render_mode: TextRenderMode,
-    #[serde(default)]
-    pub font_preference: FontPreference,
     pub minimize_to_tray: bool,
     pub minimize_on_close: bool,
     pub show_osd: bool,
@@ -108,8 +90,6 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             theme: ThemePreference::System,
-            text_render_mode: TextRenderMode::ClearType,
-            font_preference: FontPreference::SystemDefault,
             minimize_to_tray: true,
             minimize_on_close: true,
             show_osd: true,

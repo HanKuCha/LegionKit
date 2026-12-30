@@ -12,7 +12,6 @@
 //! 4. Composites directly onto the 32-bit BGRA DIB backbuffer — zero GPU/dGPU wakeup, zero
 //!    external crates, and <0.5 ms per full window repaint.
 
-use crate::config::{FontPreference, TextRenderMode};
 use std::ffi::c_void;
 use windows::core::{implement, Interface, PCWSTR};
 use windows::Win32::Foundation::BOOL;
@@ -482,7 +481,6 @@ pub struct TextEngine {
     grayscale_ec: f32,
     is_bgr: bool,
     system_subpixel: bool,
-    pub has_noto_sans: bool,
 }
 
 fn font_exists(dw: &IDWriteFactory, family: &str) -> bool {
@@ -521,23 +519,18 @@ fn detect_system_subpixel() -> bool {
     }
 }
 
-fn build_formats(dw: &IDWriteFactory, pref: FontPreference, has_noto: bool) -> Result<FormatSet, String> {
-    let (ui_family, display_family) = match pref {
-        FontPreference::NotoSans if has_noto => ("Noto Sans SC", "Noto Sans SC"),
-        _ => {
-            if font_exists(dw, "Segoe UI Variable Text") {
-                let disp = if font_exists(dw, "Segoe UI Variable Display") {
-                    "Segoe UI Variable Display"
-                } else {
-                    "Segoe UI Variable Text"
-                };
-                ("Segoe UI Variable Text", disp)
-            } else if font_exists(dw, "Segoe UI") {
-                ("Segoe UI", "Segoe UI")
-            } else {
-                ("Microsoft YaHei UI", "Microsoft YaHei UI")
-            }
-        }
+fn build_formats(dw: &IDWriteFactory) -> Result<FormatSet, String> {
+    let (ui_family, display_family) = if font_exists(dw, "Segoe UI Variable Text") {
+        let disp = if font_exists(dw, "Segoe UI Variable Display") {
+            "Segoe UI Variable Display"
+        } else {
+            "Segoe UI Variable Text"
+        };
+        ("Segoe UI Variable Text", disp)
+    } else if font_exists(dw, "Segoe UI") {
+        ("Segoe UI", "Segoe UI")
+    } else {
+        ("Microsoft YaHei UI", "Microsoft YaHei UI")
     };
 
     let mk = |family_name: &str,
@@ -606,7 +599,7 @@ fn build_formats(dw: &IDWriteFactory, pref: FontPreference, has_noto: bool) -> R
 }
 
 impl TextEngine {
-    pub fn new(font_pref: FontPreference) -> Result<Self, String> {
+    pub fn new() -> Result<Self, String> {
         let dw: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
             .map_err(|e| format!("DWriteCreateFactory failed: {e}"))?;
         let dw3: IDWriteFactory3 = dw
@@ -635,8 +628,7 @@ impl TextEngine {
             }
         };
 
-        let has_noto_sans = font_exists(&dw, "Noto Sans SC");
-        let formats = build_formats(&dw, font_pref, has_noto_sans)?;
+        let formats = build_formats(&dw)?;
         let renderer: IDWriteTextRenderer = DirectWriteCompositor { dw3 }.into();
 
         Ok(Self {
@@ -648,14 +640,7 @@ impl TextEngine {
             grayscale_ec,
             is_bgr,
             system_subpixel: detect_system_subpixel(),
-            has_noto_sans,
         })
-    }
-
-    pub fn set_font_preference(&mut self, pref: FontPreference) {
-        if let Ok(fmts) = build_formats(&self.dw, pref, self.has_noto_sans) {
-            self.formats = fmts;
-        }
     }
 
     pub fn draw_batch(
@@ -665,15 +650,11 @@ impl TextEngine {
         px_w: i32,
         px_h: i32,
         scale: f32,
-        mode: TextRenderMode,
     ) {
         if buf.is_null() || px_w <= 0 || px_h <= 0 || cmds.is_empty() {
             return;
         }
-        let subpixel = match mode {
-            TextRenderMode::ClearType => self.system_subpixel,
-            TextRenderMode::Grayscale => false,
-        };
+        let subpixel = self.system_subpixel;
         let mut wide: Vec<u16> = Vec::with_capacity(64);
         unsafe {
             for cmd in cmds {

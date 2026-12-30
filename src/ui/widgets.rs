@@ -1,4 +1,4 @@
-use crate::config::{FontPreference, TextRenderMode, ThemePreference};
+use crate::config::ThemePreference;
 use crate::hardware::energy_drv::{AlwaysOnUsbMode, BatteryMode, WhiteKbBacklight};
 use crate::hardware::godmode::{FanCurveSpec, StepperParam, MIN_FAN_CURVE};
 use crate::hardware::{HybridMode, PowerMode};
@@ -76,8 +76,6 @@ pub enum UiAction {
     ToggleMinimizeOnClose,
     ToggleShowOsd,
     SetTheme(ThemePreference),
-    SetTextRenderMode(TextRenderMode),
-    SetFontPreference(FontPreference),
     SetPollInterval(u64),
     ToggleAutomationMaster,
     ToggleAcConnectRule,
@@ -161,7 +159,6 @@ pub struct UiCtx<'a> {
     pub clip_rect: Rect,
     pub clip_min_y: f32,
     pub clip_max_y: f32,
-    pub has_noto_sans: bool,
 }
 
 impl<'a> UiCtx<'a> {

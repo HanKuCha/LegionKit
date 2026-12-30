@@ -170,7 +170,7 @@ pub fn run_app(start_minimized: bool) -> Result<(), String> {
     let d2d_factory: ID2D1Factory =
         unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
             .map_err(|e| format!("D2D1CreateFactory failed: {e}"))?;
-    let text_engine = TextEngine::new(cfg.font_preference)?;
+    let text_engine = TextEngine::new()?;
 
     let hinst = unsafe { GetModuleHandleW(None).map_err(|e| e.to_string())? };
     let cls_w: Vec<u16> = WINDOW_CLASS_NAME.encode_utf16().chain(Some(0)).collect();
@@ -509,7 +509,6 @@ impl AppState {
         self.toast_cmds.clear();
         let max_scroll = (self.content_height - win_h).max(0.0);
         self.scroll_y = self.scroll_y.clamp(0.0, max_scroll);
-        let has_noto = self.text_engine.has_noto_sans;
 
         unsafe {
             let bind_rc = RECT {
@@ -539,7 +538,6 @@ impl AppState {
                         clip_rect: full_clip,
                         clip_min_y: 0.0,
                         clip_max_y: win_h,
-                        has_noto_sans: has_noto,
                     };
 
                     // Pass 1a: Sidebar shapes & queued text
@@ -595,7 +593,6 @@ impl AppState {
                         px_w,
                         px_h,
                         scale,
-                        self.cfg.text_render_mode,
                     );
 
                     // Pass 3: Optional Toast Bar overlay (drawn AFTER content text so it sits cleanly on top!)
@@ -622,7 +619,6 @@ impl AppState {
                                 clip_rect: full_clip,
                                 clip_min_y: 0.0,
                                 clip_max_y: win_h,
-                                has_noto_sans: has_noto,
                             };
                             render_toast_bar(&mut ui, win_w, win_h, &self.snap);
                         }
@@ -633,7 +629,6 @@ impl AppState {
                                 px_w,
                                 px_h,
                                 scale,
-                                self.cfg.text_render_mode,
                             );
                         }
                     }
@@ -846,17 +841,6 @@ impl AppState {
                 self.cfg.save();
                 self.theme = Theme::resolve(pref);
                 self.theme.apply_window_chrome(self.hwnd);
-                self.invalidate();
-            }
-            UiAction::SetTextRenderMode(mode) => {
-                self.cfg.text_render_mode = mode;
-                self.cfg.save();
-                self.invalidate();
-            }
-            UiAction::SetFontPreference(pref) => {
-                self.cfg.font_preference = pref;
-                self.cfg.save();
-                self.text_engine.set_font_preference(pref);
                 self.invalidate();
             }
             UiAction::SetPollInterval(ms) => {

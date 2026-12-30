@@ -1,4 +1,4 @@
-use crate::config::{AppConfig, FontPreference, TextRenderMode, ThemePreference};
+use crate::config::{AppConfig, ThemePreference};
 use crate::hardware::energy_drv::{AlwaysOnUsbMode, BatteryMode, WhiteKbBacklight};
 use crate::hardware::nvapi::GpuPowerState;
 use crate::hardware::{HardwareSnapshot, HybridMode, PowerMode};
@@ -953,7 +953,7 @@ fn render_automation(
     y += auto_h + 14.0;
 
     // 3. App Preferences
-    let pref_h = 330.0;
+    let pref_h = 266.0;
     let pref_r = Rect::new(x, y, w, pref_h);
     ui.draw_card(pref_r);
     let mut py = pref_r.y + 12.0;
@@ -1007,31 +1007,6 @@ fn render_automation(
         ("3.0s", cfg.sensor_poll_ms == 3000, None, UiAction::SetPollInterval(3000)),
     ];
     ui.draw_pill_group(Rect::new(pref_r.x + 28.0 + half, py, half, 32.0), &polls);
-    py += 44.0;
-
-    // Text rendering mode + UI font family side by side
-    ui.draw_text("字体渲染模式 (DirectWrite)", Rect::new(pref_r.x + 16.0, py, 200.0, 18.0), &ui.fmt.small, ui.theme.text_sub);
-    if ui.has_noto_sans {
-        ui.draw_text("界面字体", Rect::new(pref_r.x + 28.0 + half, py, 160.0, 18.0), &ui.fmt.small, ui.theme.text_sub);
-    }
-    py += 20.0;
-
-    let render_modes = [
-        ("ClearType 子像素", cfg.text_render_mode == TextRenderMode::ClearType, None, UiAction::SetTextRenderMode(TextRenderMode::ClearType)),
-        ("灰度平滑 (无彩边)", cfg.text_render_mode == TextRenderMode::Grayscale, None, UiAction::SetTextRenderMode(TextRenderMode::Grayscale)),
-    ];
-    ui.draw_pill_group(
-        Rect::new(pref_r.x + 16.0, py, if ui.has_noto_sans { half } else { pref_r.w - 32.0 }, 32.0),
-        &render_modes,
-    );
-
-    if ui.has_noto_sans {
-        let fonts = [
-            ("Win11 默认", cfg.font_preference == FontPreference::SystemDefault, None, UiAction::SetFontPreference(FontPreference::SystemDefault)),
-            ("思源黑体 (Noto)", cfg.font_preference == FontPreference::NotoSans, None, UiAction::SetFontPreference(FontPreference::NotoSans)),
-        ];
-        ui.draw_pill_group(Rect::new(pref_r.x + 28.0 + half, py, half, 32.0), &fonts);
-    }
 
     y + pref_h
 }
