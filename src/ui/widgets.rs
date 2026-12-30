@@ -6,14 +6,15 @@ use crate::ui::theme::{rgb, rgba, Theme};
 use windows::core::PCWSTR;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_POINT_2F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1RenderTarget, ID2D1SolidColorBrush, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
+    ID2D1RenderTarget, ID2D1SolidColorBrush, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
     D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
     DWRITE_WORD_WRAPPING_WRAP,
 };
 
@@ -172,23 +173,31 @@ impl TextFormats {
                 } else {
                     DWRITE_WORD_WRAPPING_NO_WRAP
                 });
+                if !wrap {
+                    let trim = DWRITE_TRIMMING {
+                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                        delimiter: 0,
+                        delimiterCount: 0,
+                    };
+                    let _ = fmt.SetTrimming(&trim, None);
+                }
                 Ok(fmt)
             }
         };
 
         Ok(Self {
-            h1: mk(20.0, 2, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            h2: mk(14.5, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            body: mk(13.0, 0, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            body_semi: mk(13.0, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            body_center: mk(12.5, 1, DWRITE_TEXT_ALIGNMENT_CENTER, true, false)?,
-            body_right: mk(13.0, 1, DWRITE_TEXT_ALIGNMENT_TRAILING, true, false)?,
-            small: mk(11.5, 0, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            small_right: mk(11.5, 0, DWRITE_TEXT_ALIGNMENT_TRAILING, true, false)?,
-            small_center: mk(11.0, 0, DWRITE_TEXT_ALIGNMENT_CENTER, true, false)?,
-            metric_lg: mk(26.0, 2, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            metric_md: mk(17.0, 2, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            wrap_body: mk(12.5, 0, DWRITE_TEXT_ALIGNMENT_LEADING, false, true)?,
+            h1: mk(21.0, 2, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            h2: mk(15.0, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            body: mk(13.5, 0, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            body_semi: mk(13.5, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            body_center: mk(13.0, 1, DWRITE_TEXT_ALIGNMENT_CENTER, true, false)?,
+            body_right: mk(13.5, 1, DWRITE_TEXT_ALIGNMENT_TRAILING, true, false)?,
+            small: mk(12.0, 0, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            small_right: mk(12.0, 0, DWRITE_TEXT_ALIGNMENT_TRAILING, true, false)?,
+            small_center: mk(11.5, 0, DWRITE_TEXT_ALIGNMENT_CENTER, true, false)?,
+            metric_lg: mk(27.0, 2, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            metric_md: mk(17.5, 2, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
+            wrap_body: mk(13.0, 0, DWRITE_TEXT_ALIGNMENT_LEADING, false, true)?,
         })
     }
 }
@@ -324,7 +333,7 @@ impl<'a> UiCtx<'a> {
                 fmt,
                 &rect.d2d(),
                 self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
                 windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
             );
         }

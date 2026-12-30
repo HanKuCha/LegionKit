@@ -32,10 +32,11 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush,
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-    D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+    D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED,
+    DWriteCreateFactory, IDWriteFactory, IDWriteRenderingParams, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
@@ -51,14 +52,14 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
-    GetSystemMetrics, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SendMessageW, SetForegroundWindow, SetTimer, ShowWindow,
-    TranslateMessage, HICON, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, MSG, PBT_APMPOWERSTATUSCHANGE,
-    SIZE_MINIMIZED, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW, WM_APP, WM_CLOSE,
-    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_POWERBROADCAST, WM_PRINTCLIENT, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW,
-    WS_OVERLAPPEDWINDOW, MINMAXINFO,
+    GetSystemMetrics, GetWindowRect, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage,
+    RegisterClassW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow, SetTimer,
+    ShowWindow, TranslateMessage, HICON, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, MINMAXINFO,
+    MSG, PBT_APMPOWERSTATUSCHANGE, SIZE_MINIMIZED, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE,
+    SW_SHOW, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_POWERBROADCAST,
+    WM_PRINTCLIENT, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER,
+    WNDCLASSW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
 };
 
 pub const WINDOW_CLASS_NAME: &str = "LegionKitMainWindowClass";
@@ -121,6 +122,7 @@ fn current_working_set_mb() -> f32 {
 struct AppState {
     hwnd: HWND,
     d2d_factory: ID2D1Factory,
+    text_params: Option<IDWriteRenderingParams>,
     rt: Option<ID2D1DCRenderTarget>,
     brush: Option<ID2D1SolidColorBrush>,
     back_dc: HDC,
@@ -170,6 +172,17 @@ pub fn run_app(start_minimized: bool) -> Result<(), String> {
     let dw_factory: IDWriteFactory =
         unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
             .map_err(|e| format!("DWriteCreateFactory failed: {e}"))?;
+    let text_params = unsafe {
+        dw_factory
+            .CreateCustomRenderingParams(
+                1.8,
+                0.65,
+                0.0,
+                DWRITE_PIXEL_GEOMETRY_FLAT,
+                DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+            )
+            .ok()
+    };
     let fmt = TextFormats::create(&dw_factory)?;
 
     let hinst = unsafe { GetModuleHandleW(None).map_err(|e| e.to_string())? };
@@ -271,6 +284,7 @@ pub fn run_app(start_minimized: bool) -> Result<(), String> {
     let state = AppState {
         hwnd,
         d2d_factory,
+        text_params,
         rt: None,
         brush: None,
         back_dc: HDC::default(),
@@ -436,7 +450,10 @@ impl AppState {
         let br = unsafe { rt.CreateSolidColorBrush(&self.theme.text, None).ok()? };
         unsafe {
             rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            if let Some(tp) = &self.text_params {
+                rt.SetTextRenderingParams(tp);
+            }
         }
         self.rt = Some(rt.clone());
         self.brush = Some(br.clone());
@@ -1015,9 +1032,14 @@ unsafe extern "system" fn wnd_proc(
                             return;
                         }
                         if w > 0 && h > 0 {
-                            let scale = (st.dpi / 96.0).max(1.0);
-                            st.cfg.window_width = ((w as f32) / scale).round() as i32;
-                            st.cfg.window_height = ((h as f32) / scale).round() as i32;
+                            let mut wr = RECT::default();
+                            if GetWindowRect(hwnd, &mut wr).is_ok() {
+                                let scale = (st.dpi / 96.0).max(1.0);
+                                st.cfg.window_width =
+                                    (((wr.right - wr.left) as f32) / scale).round() as i32;
+                                st.cfg.window_height =
+                                    (((wr.bottom - wr.top) as f32) / scale).round() as i32;
+                            }
                             st.invalidate();
                         }
                     }

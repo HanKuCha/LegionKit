@@ -765,8 +765,8 @@ fn render_battery(
     let col_w = (ov_r.w - 40.0) / 4.0;
     for (i, (lbl, val)) in cols.iter().enumerate() {
         let cx = ov_r.x + 20.0 + (i as f32) * col_w;
-        ui.draw_text(lbl, Rect::new(cx, ov_r.y + 82.0, col_w - 8.0, 16.0), &ui.fmt.small, ui.theme.text_muted);
-        ui.draw_text(val, Rect::new(cx, ov_r.y + 102.0, col_w - 8.0, 22.0), &ui.fmt.body_semi, ui.theme.text);
+        ui.draw_text(lbl, Rect::new(cx, ov_r.y + 80.0, col_w - 8.0, 20.0), &ui.fmt.small, ui.theme.text_muted);
+        ui.draw_text(val, Rect::new(cx, ov_r.y + 104.0, col_w - 8.0, 24.0), &ui.fmt.body_semi, ui.theme.text);
     }
     y += ov_h + 14.0;
 
