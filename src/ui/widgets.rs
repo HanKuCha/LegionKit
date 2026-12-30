@@ -130,6 +130,7 @@ pub struct TextFormats {
     pub metric_lg: IDWriteTextFormat,
     #[allow(dead_code)]
     pub metric_md: IDWriteTextFormat,
+    #[allow(dead_code)]
     pub wrap_body: IDWriteTextFormat,
 }
 

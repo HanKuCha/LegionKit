@@ -1115,24 +1115,24 @@ fn render_about(
     }
     y += hw_h + 14.0;
 
-    // Optimization summary card
-    let info_h = 170.0;
+    // Minimal Open Source Repository Card
+    let info_h = 64.0;
     let info_r = Rect::new(x, y, w, info_h);
     ui.draw_card(info_r);
-    ui.draw_text("为什么 LegionKit 极速且省电？", Rect::new(info_r.x + 16.0, info_r.y + 12.0, 260.0, 22.0), &ui.fmt.h2, ui.theme.accent);
-    let bullets = "1. 零 .NET / WPF / WebView2 依赖，纯原生 Rust + Direct2D 软件光栅渲染，永不误唤醒独显。\n\
-2. 持久 COM IWbemServices 连接 + 缓存实例路径，WMI 读写 <0.3ms，托盘秒开 (<5ms)。\n\
-3. 最小化到托盘后自动彻底挂起传感器采样，后台 CPU 占用 0.00%；Fn+Q 与电源插拔均由内核事件驱动。\n\
-4. 致敬开源项目 BartoszCichecki/LenovoLegionToolkit，专为 Gen 8/9（含 Y7000P IRX9）精简提速。";
     ui.draw_text(
-        bullets,
-        Rect::new(info_r.x + 16.0, info_r.y + 42.0, info_r.w - 32.0, 82.0),
-        &ui.fmt.wrap_body,
+        "GitHub 开源仓库",
+        Rect::new(info_r.x + 16.0, info_r.y + 12.0, 200.0, 20.0),
+        &ui.fmt.body_semi,
+        ui.theme.text,
+    );
+    ui.draw_text(
+        "https://github.com/HanKuCha/LegionKit",
+        Rect::new(info_r.x + 16.0, info_r.y + 34.0, info_r.w - 200.0, 18.0),
+        &ui.fmt.small,
         ui.theme.text_sub,
     );
-
     ui.draw_button(
-        Rect::new(info_r.x + 16.0, info_r.y + 126.0, 170.0, 32.0),
+        Rect::new(info_r.x + info_r.w - 176.0, info_r.y + 16.0, 160.0, 32.0),
         "打开 GitHub 开源仓库",
         ButtonStyle::Primary,
         UiAction::OpenGithub,
