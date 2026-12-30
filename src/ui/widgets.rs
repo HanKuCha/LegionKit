@@ -1,21 +1,13 @@
-use crate::config::ThemePreference;
+use crate::config::{FontPreference, TextRenderMode, ThemePreference};
 use crate::hardware::energy_drv::{AlwaysOnUsbMode, BatteryMode, WhiteKbBacklight};
 use crate::hardware::godmode::{FanCurveSpec, StepperParam, MIN_FAN_CURVE};
 use crate::hardware::{HybridMode, PowerMode};
+use crate::ui::text::{TextDrawCmd, TextStyle};
 use crate::ui::theme::{rgb, rgba, Theme};
-use windows::core::PCWSTR;
+use std::cell::RefCell;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_POINT_2F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1RenderTarget, ID2D1SolidColorBrush, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-    D2D1_ROUNDED_RECT,
-};
-use windows::Win32::Graphics::DirectWrite::{
-    IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_GDI_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
-    DWRITE_WORD_WRAPPING_WRAP,
+    ID2D1RenderTarget, ID2D1SolidColorBrush, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -84,6 +76,8 @@ pub enum UiAction {
     ToggleMinimizeOnClose,
     ToggleShowOsd,
     SetTheme(ThemePreference),
+    SetTextRenderMode(TextRenderMode),
+    SetFontPreference(FontPreference),
     SetPollInterval(u64),
     ToggleAutomationMaster,
     ToggleAcConnectRule,
@@ -118,104 +112,56 @@ pub struct HitRegion {
     pub drag: Option<DragTarget>,
 }
 
+#[derive(Debug, Clone, Copy)]
 pub struct TextFormats {
-    pub h1: IDWriteTextFormat,
-    pub h2: IDWriteTextFormat,
-    pub body: IDWriteTextFormat,
-    pub body_semi: IDWriteTextFormat,
-    pub body_center: IDWriteTextFormat,
-    pub body_right: IDWriteTextFormat,
-    pub small: IDWriteTextFormat,
-    pub small_right: IDWriteTextFormat,
-    pub small_center: IDWriteTextFormat,
-    pub metric_lg: IDWriteTextFormat,
+    pub h1: TextStyle,
+    pub h2: TextStyle,
+    pub body: TextStyle,
+    pub body_semi: TextStyle,
+    pub body_center: TextStyle,
+    pub body_right: TextStyle,
+    pub small: TextStyle,
+    pub small_right: TextStyle,
+    pub small_center: TextStyle,
+    pub metric_lg: TextStyle,
     #[allow(dead_code)]
-    pub metric_md: IDWriteTextFormat,
-    #[allow(dead_code)]
-    pub wrap_body: IDWriteTextFormat,
+    pub metric_md: TextStyle,
+    pub wrap_body: TextStyle,
 }
 
 impl TextFormats {
-    pub fn create(dw: &IDWriteFactory) -> Result<Self, String> {
-        let mk = |size: f32,
-                  bold: u8,
-                  align: windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT,
-                  vcenter: bool,
-                  wrap: bool|
-         -> Result<IDWriteTextFormat, String> {
-            let family: Vec<u16> = "Microsoft YaHei UI\0".encode_utf16().collect();
-            let locale: Vec<u16> = "zh-CN\0".encode_utf16().collect();
-            let weight = if bold >= 1 {
-                DWRITE_FONT_WEIGHT_BOLD
-            } else {
-                DWRITE_FONT_WEIGHT_NORMAL
-            };
-            unsafe {
-                let fmt = dw
-                    .CreateTextFormat(
-                        PCWSTR(family.as_ptr()),
-                        None,
-                        weight,
-                        DWRITE_FONT_STYLE_NORMAL,
-                        DWRITE_FONT_STRETCH_NORMAL,
-                        size,
-                        PCWSTR(locale.as_ptr()),
-                    )
-                    .map_err(|e| format!("CreateTextFormat: {e}"))?;
-                let _ = fmt.SetTextAlignment(align);
-                let _ = fmt.SetParagraphAlignment(if vcenter {
-                    DWRITE_PARAGRAPH_ALIGNMENT_CENTER
-                } else {
-                    DWRITE_PARAGRAPH_ALIGNMENT_NEAR
-                });
-                let _ = fmt.SetWordWrapping(if wrap {
-                    DWRITE_WORD_WRAPPING_WRAP
-                } else {
-                    DWRITE_WORD_WRAPPING_NO_WRAP
-                });
-                if !wrap {
-                    let trim = DWRITE_TRIMMING {
-                        granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                        delimiter: 0,
-                        delimiterCount: 0,
-                    };
-                    let _ = fmt.SetTrimming(&trim, None);
-                }
-                Ok(fmt)
-            }
-        };
-
-        // Microsoft YaHei UI only ships Regular(400) & Bold(700):
-        // keep all <=14 DIP UI text at Regular(400) so CJK strokes never smash/clip into thick blobs!
-        Ok(Self {
-            h1: mk(21.0, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            h2: mk(15.5, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            body: mk(13.5, 0, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            body_semi: mk(14.0, 0, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            body_center: mk(13.0, 0, DWRITE_TEXT_ALIGNMENT_CENTER, true, false)?,
-            body_right: mk(13.5, 0, DWRITE_TEXT_ALIGNMENT_TRAILING, true, false)?,
-            small: mk(12.0, 0, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            small_right: mk(12.0, 0, DWRITE_TEXT_ALIGNMENT_TRAILING, true, false)?,
-            small_center: mk(11.5, 0, DWRITE_TEXT_ALIGNMENT_CENTER, true, false)?,
-            metric_lg: mk(27.0, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            metric_md: mk(17.5, 1, DWRITE_TEXT_ALIGNMENT_LEADING, true, false)?,
-            wrap_body: mk(13.0, 0, DWRITE_TEXT_ALIGNMENT_CENTER, true, true)?,
-        })
+    pub const fn default_styles() -> Self {
+        Self {
+            h1: TextStyle::H1,
+            h2: TextStyle::H2,
+            body: TextStyle::Body,
+            body_semi: TextStyle::BodySemi,
+            body_center: TextStyle::BodyCenter,
+            body_right: TextStyle::BodyRight,
+            small: TextStyle::Small,
+            small_right: TextStyle::SmallRight,
+            small_center: TextStyle::SmallCenter,
+            metric_lg: TextStyle::MetricLg,
+            metric_md: TextStyle::MetricMd,
+            wrap_body: TextStyle::WrapBody,
+        }
     }
 }
 
 pub struct UiCtx<'a> {
     pub rt: &'a ID2D1RenderTarget,
     pub brush: &'a ID2D1SolidColorBrush,
-    pub fmt: &'a TextFormats,
+    pub fmt: TextFormats,
     pub theme: Theme,
-    pub dpi_scale: f32,
     pub mouse_x: f32,
     pub mouse_y: f32,
     pub hits: &'a mut Vec<HitRegion>,
+    pub texts: RefCell<&'a mut Vec<TextDrawCmd>>,
     pub next_id: u32,
+    pub clip_rect: Rect,
     pub clip_min_y: f32,
     pub clip_max_y: f32,
+    pub has_noto_sans: bool,
 }
 
 impl<'a> UiCtx<'a> {
@@ -327,27 +273,27 @@ impl<'a> UiCtx<'a> {
         }
     }
 
-    pub fn draw_text(&self, text: &str, rect: Rect, fmt: &IDWriteTextFormat, color: D2D1_COLOR_F) {
-        let wide: Vec<u16> = text.encode_utf16().collect();
-        // Snap layout box to whole physical pixels so GDI_NATURAL hinted baselines never land mid-pixel
-        let s = self.dpi_scale.max(1.0);
-        let snapped = D2D_RECT_F {
-            left: (rect.x * s).round() / s,
-            top: (rect.y * s).round() / s,
-            right: ((rect.x + rect.w) * s).round() / s,
-            bottom: ((rect.y + rect.h) * s).round() / s,
-        };
-        unsafe {
-            self.brush.SetColor(&color);
-            self.rt.DrawText(
-                &wide,
-                fmt,
-                &snapped,
-                self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-                DWRITE_MEASURING_MODE_GDI_NATURAL,
-            );
+    pub fn draw_text(&self, text: &str, rect: Rect, style: &TextStyle, color: D2D1_COLOR_F) {
+        if text.is_empty() || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
         }
+        // Fast vertical cull against current clip viewport
+        if rect.y + rect.h < self.clip_rect.y || rect.y > self.clip_rect.y + self.clip_rect.h {
+            return;
+        }
+        self.texts.borrow_mut().push(TextDrawCmd {
+            text: text.to_string(),
+            x: rect.x,
+            y: rect.y,
+            w: rect.w,
+            h: rect.h,
+            clip_x: self.clip_rect.x,
+            clip_y: self.clip_rect.y,
+            clip_w: self.clip_rect.w,
+            clip_h: self.clip_rect.h,
+            style: *style,
+            color,
+        });
     }
 
     pub fn draw_card(&self, rect: Rect) {

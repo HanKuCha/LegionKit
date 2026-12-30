@@ -1,3 +1,4 @@
+pub mod text;
 pub mod theme;
 pub mod views;
 pub mod widgets;
@@ -14,6 +15,7 @@ use crate::tray::{
     CMD_FAN_FULL, CMD_KILL_GPU, CMD_MODE_BALANCE, CMD_MODE_CUSTOM, CMD_MODE_PERF, CMD_MODE_QUIET,
     CMD_REFRESH_BASE, CMD_RESTART_GPU, CMD_SHOW_HIDE, WM_TRAY_CALLBACK,
 };
+use crate::ui::text::{TextDrawCmd, TextEngine};
 use crate::ui::theme::Theme;
 use crate::ui::views::{render_content, render_sidebar, render_toast_bar, SIDEBAR_W};
 use crate::ui::widgets::{DragTarget, HitRegion, NavTab, Rect, TextFormats, UiAction, UiCtx};
@@ -32,11 +34,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush,
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-    D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
-};
-use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteRenderingParams, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_CLEARTYPE_GDI_NATURAL,
+    D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
@@ -123,15 +121,17 @@ fn current_working_set_mb() -> f32 {
 struct AppState {
     hwnd: HWND,
     d2d_factory: ID2D1Factory,
-    text_params: Option<IDWriteRenderingParams>,
+    text_engine: TextEngine,
     rt: Option<ID2D1DCRenderTarget>,
     brush: Option<ID2D1SolidColorBrush>,
     back_dc: HDC,
     back_bmp: HBITMAP,
     back_old: HGDIOBJ,
+    back_bits: *mut u8,
     back_w: i32,
     back_h: i32,
-    fmt: TextFormats,
+    text_cmds: Vec<TextDrawCmd>,
+    toast_cmds: Vec<TextDrawCmd>,
     dpi: f32,
     theme: Theme,
     cfg: AppConfig,
@@ -170,21 +170,7 @@ pub fn run_app(start_minimized: bool) -> Result<(), String> {
     let d2d_factory: ID2D1Factory =
         unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }
             .map_err(|e| format!("D2D1CreateFactory failed: {e}"))?;
-    let dw_factory: IDWriteFactory =
-        unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
-            .map_err(|e| format!("DWriteCreateFactory failed: {e}"))?;
-    let text_params = unsafe {
-        dw_factory
-            .CreateCustomRenderingParams(
-                1.8,
-                0.5,
-                1.0,
-                DWRITE_PIXEL_GEOMETRY_RGB,
-                DWRITE_RENDERING_MODE_CLEARTYPE_GDI_NATURAL,
-            )
-            .ok()
-    };
-    let fmt = TextFormats::create(&dw_factory)?;
+    let text_engine = TextEngine::new(cfg.font_preference)?;
 
     let hinst = unsafe { GetModuleHandleW(None).map_err(|e| e.to_string())? };
     let cls_w: Vec<u16> = WINDOW_CLASS_NAME.encode_utf16().chain(Some(0)).collect();
@@ -285,15 +271,17 @@ pub fn run_app(start_minimized: bool) -> Result<(), String> {
     let state = AppState {
         hwnd,
         d2d_factory,
-        text_params,
+        text_engine,
         rt: None,
         brush: None,
         back_dc: HDC::default(),
         back_bmp: HBITMAP::default(),
         back_old: HGDIOBJ::default(),
+        back_bits: std::ptr::null_mut(),
         back_w: 0,
         back_h: 0,
-        fmt,
+        text_cmds: Vec::with_capacity(96),
+        toast_cmds: Vec::with_capacity(4),
         dpi,
         theme,
         cfg,
@@ -402,6 +390,7 @@ impl AppState {
                 self.back_bmp = HBITMAP::default();
             }
             self.back_old = HGDIOBJ::default();
+            self.back_bits = std::ptr::null_mut();
             self.back_w = 0;
             self.back_h = 0;
         }
@@ -443,6 +432,7 @@ impl AppState {
             self.back_dc = dc;
             self.back_bmp = bmp;
             self.back_old = old;
+            self.back_bits = bits as *mut u8;
             self.back_w = w;
             self.back_h = h;
             true
@@ -468,10 +458,6 @@ impl AppState {
         let br = unsafe { rt.CreateSolidColorBrush(&self.theme.text, None).ok()? };
         unsafe {
             rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-            if let Some(tp) = &self.text_params {
-                rt.SetTextRenderingParams(tp);
-            }
         }
         self.rt = Some(rt.clone());
         self.brush = Some(br.clone());
@@ -519,8 +505,11 @@ impl AppState {
         let mem_mb = current_working_set_mb();
 
         self.hits.clear();
+        self.text_cmds.clear();
+        self.toast_cmds.clear();
         let max_scroll = (self.content_height - win_h).max(0.0);
         self.scroll_y = self.scroll_y.clamp(0.0, max_scroll);
+        let has_noto = self.text_engine.has_noto_sans;
 
         unsafe {
             let bind_rc = RECT {
@@ -534,65 +523,120 @@ impl AppState {
                 rt.BeginDraw();
                 rt.Clear(Some(&self.theme.bg));
 
-                let mut ui = UiCtx {
-                    rt: &rt,
-                    brush: &brush,
-                    fmt: &self.fmt,
-                    theme: self.theme,
-                    dpi_scale: scale,
-                    mouse_x: self.mouse_x,
-                    mouse_y: self.mouse_y,
-                    hits: &mut self.hits,
-                    next_id: 0,
-                    clip_min_y: 0.0,
-                    clip_max_y: win_h,
-                };
-
-                // Render Sidebar
-                render_sidebar(&mut ui, win_h, self.active_tab, &self.snap, mem_mb);
-
-                // Clipped Scrollable Content Viewport
+                let full_clip = Rect::new(0.0, 0.0, win_w, win_h);
                 let viewport = Rect::new(SIDEBAR_W, 0.0, (win_w - SIDEBAR_W).max(200.0), win_h);
-                rt.PushAxisAlignedClip(
-                    &D2D_RECT_F {
-                        left: viewport.x,
-                        top: viewport.y,
-                        right: viewport.x + viewport.w,
-                        bottom: viewport.y + viewport.h,
-                    },
-                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                );
-                let total_h = render_content(
-                    &mut ui,
-                    viewport,
-                    self.scroll_y,
-                    self.active_tab,
-                    &self.snap,
-                    &self.cfg,
-                    mem_mb,
-                );
-                self.content_height = total_h;
-                rt.PopAxisAlignedClip();
+                let total_h = {
+                    let mut ui = UiCtx {
+                        rt: &rt,
+                        brush: &brush,
+                        fmt: TextFormats::default_styles(),
+                        theme: self.theme,
+                        mouse_x: self.mouse_x,
+                        mouse_y: self.mouse_y,
+                        hits: &mut self.hits,
+                        texts: RefCell::new(&mut self.text_cmds),
+                        next_id: 0,
+                        clip_rect: full_clip,
+                        clip_min_y: 0.0,
+                        clip_max_y: win_h,
+                        has_noto_sans: has_noto,
+                    };
 
-                // Thin Fluent Scrollbar
-                if total_h > win_h + 2.0 {
-                    let ratio = (win_h / total_h).clamp(0.12, 1.0);
-                    let bar_h = (win_h - 16.0) * ratio;
-                    let max_s = (total_h - win_h).max(1.0);
-                    let bar_y = 8.0 + (self.scroll_y / max_s) * (win_h - 16.0 - bar_h);
-                    ui.fill_rrect(
-                        Rect::new(win_w - 8.0, bar_y, 4.0, bar_h),
-                        2.0,
-                        self.theme.track,
+                    // Pass 1a: Sidebar shapes & queued text
+                    render_sidebar(&mut ui, win_h, self.active_tab, &self.snap, mem_mb);
+
+                    // Pass 1b: Clipped Scrollable Content Viewport shapes & queued text
+                    ui.clip_rect = viewport;
+                    rt.PushAxisAlignedClip(
+                        &D2D_RECT_F {
+                            left: viewport.x,
+                            top: viewport.y,
+                            right: viewport.x + viewport.w,
+                            bottom: viewport.y + viewport.h,
+                        },
+                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                     );
-                }
+                    let th = render_content(
+                        &mut ui,
+                        viewport,
+                        self.scroll_y,
+                        self.active_tab,
+                        &self.snap,
+                        &self.cfg,
+                        mem_mb,
+                    );
+                    rt.PopAxisAlignedClip();
 
-                // Bottom Toast Bar
-                render_toast_bar(&ui, win_w, win_h, &self.snap);
+                    // Thin Fluent Scrollbar
+                    if th > win_h + 2.0 {
+                        let ratio = (win_h / th).clamp(0.12, 1.0);
+                        let bar_h = (win_h - 16.0) * ratio;
+                        let max_s = (th - win_h).max(1.0);
+                        let bar_y = 8.0 + (self.scroll_y / max_s) * (win_h - 16.0 - bar_h);
+                        ui.fill_rrect(
+                            Rect::new(win_w - 8.0, bar_y, 4.0, bar_h),
+                            2.0,
+                            self.theme.track,
+                        );
+                    }
+                    th
+                };
+                self.content_height = total_h;
 
                 if rt.EndDraw(None, None).is_err() {
                     self.rt = None;
                     self.brush = None;
+                } else {
+                    // Pass 2: Composite all Sidebar + Content text directly onto BGRA DIB
+                    // using our Argus/Arke/Windows Terminal DirectWrite pipeline!
+                    self.text_engine.draw_batch(
+                        &self.text_cmds,
+                        self.back_bits,
+                        px_w,
+                        px_h,
+                        scale,
+                        self.cfg.text_render_mode,
+                    );
+
+                    // Pass 3: Optional Toast Bar overlay (drawn AFTER content text so it sits cleanly on top!)
+                    let toast_active = self
+                        .snap
+                        .last_toast
+                        .as_ref()
+                        .map(|(_, when)| when.elapsed().as_secs_f32() <= 4.2)
+                        .unwrap_or(false);
+                    if toast_active && rt.BindDC(self.back_dc, &bind_rc).is_ok() {
+                        rt.SetDpi(self.dpi, self.dpi);
+                        rt.BeginDraw();
+                        {
+                            let mut ui = UiCtx {
+                                rt: &rt,
+                                brush: &brush,
+                                fmt: TextFormats::default_styles(),
+                                theme: self.theme,
+                                mouse_x: -1.0,
+                                mouse_y: -1.0,
+                                hits: &mut self.hits,
+                                texts: RefCell::new(&mut self.toast_cmds),
+                                next_id: 9000,
+                                clip_rect: full_clip,
+                                clip_min_y: 0.0,
+                                clip_max_y: win_h,
+                                has_noto_sans: has_noto,
+                            };
+                            render_toast_bar(&mut ui, win_w, win_h, &self.snap);
+                        }
+                        if rt.EndDraw(None, None).is_ok() {
+                            self.text_engine.draw_batch(
+                                &self.toast_cmds,
+                                self.back_bits,
+                                px_w,
+                                px_h,
+                                scale,
+                                self.cfg.text_render_mode,
+                            );
+                        }
+                    }
                 }
                 let _ = BitBlt(target_hdc, 0, 0, px_w, px_h, self.back_dc, 0, 0, SRCCOPY);
             }
@@ -802,6 +846,17 @@ impl AppState {
                 self.cfg.save();
                 self.theme = Theme::resolve(pref);
                 self.theme.apply_window_chrome(self.hwnd);
+                self.invalidate();
+            }
+            UiAction::SetTextRenderMode(mode) => {
+                self.cfg.text_render_mode = mode;
+                self.cfg.save();
+                self.invalidate();
+            }
+            UiAction::SetFontPreference(pref) => {
+                self.cfg.font_preference = pref;
+                self.cfg.save();
+                self.text_engine.set_font_preference(pref);
                 self.invalidate();
             }
             UiAction::SetPollInterval(ms) => {

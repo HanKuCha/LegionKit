@@ -5,7 +5,7 @@ use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_P
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
     InvalidateRect, SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
-    FW_SEMIBOLD, PAINTSTRUCT, TRANSPARENT,
+    FW_NORMAL, PAINTSTRUCT, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -147,18 +147,18 @@ unsafe extern "system" fn osd_wnd_proc(
 
                 let font_name: Vec<u16> = "Microsoft YaHei UI\0".encode_utf16().collect();
                 let hfont = CreateFontW(
-                    -17,
+                    -16,
                     0,
                     0,
                     0,
-                    FW_SEMIBOLD.0 as i32,
+                    FW_NORMAL.0 as i32,
                     0,
                     0,
                     0,
                     1,
                     0,
                     0,
-                    5,
+                    4, // ANTIALIASED_QUALITY: avoids ClearType color fringes on layered OSD
                     0,
                     PCWSTR(font_name.as_ptr()),
                 );
