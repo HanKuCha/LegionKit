@@ -24,24 +24,32 @@ fn main() {
     }
     let start_minimized = args.iter().any(|a| a == "--minimized" || a == "-m");
 
-    // Single-instance mutex: if already running in tray, instantly wake existing window!
-    let mutex_name: Vec<u16> = "Global\\HanKuCha_LegionKit_SingleInstance_v1\0"
+    // Single-instance check: only defer to an existing instance if its live window actually exists!
+    let cls: Vec<u16> = ui::WINDOW_CLASS_NAME
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        if let Ok(existing) = FindWindowW(PCWSTR(cls.as_ptr()), PCWSTR::null()) {
+            if !existing.is_invalid() {
+                let _ = PostMessageW(existing, ui::WM_APP_SHOW_EXISTING, WPARAM(0), LPARAM(0));
+                return;
+            }
+        }
+    }
+    let mutex_name: Vec<u16> = "Global\\HanKuCha_LegionKit_SingleInstance_v2\0"
         .encode_utf16()
         .collect();
     let _guard = unsafe { CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr())) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        let cls: Vec<u16> = ui::WINDOW_CLASS_NAME
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
         unsafe {
             if let Ok(existing) = FindWindowW(PCWSTR(cls.as_ptr()), PCWSTR::null()) {
                 if !existing.is_invalid() {
                     let _ = PostMessageW(existing, ui::WM_APP_SHOW_EXISTING, WPARAM(0), LPARAM(0));
+                    return;
                 }
             }
         }
-        return;
     }
 
     if let Err(err) = ui::run_app(start_minimized) {

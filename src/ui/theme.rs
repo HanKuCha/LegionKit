@@ -3,7 +3,8 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
 };
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 
@@ -117,6 +118,20 @@ impl Theme {
                 hwnd,
                 DWMWA_CAPTION_COLOR,
                 &self.caption_colorref.0 as *const u32 as *const _,
+                4,
+            );
+            let round: u32 = 2; // DWMWCP_ROUND
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &round as *const u32 as *const _,
+                4,
+            );
+            let border: u32 = if self.is_dark { 0x0034_2B24 } else { 0x00DC_D5CE };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &border as *const u32 as *const _,
                 4,
             );
         }
